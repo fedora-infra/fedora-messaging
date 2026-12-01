@@ -18,6 +18,7 @@ For an overview of Twisted clients, see the `Twisted client documentation
 """
 
 import logging
+import warnings
 from collections.abc import Generator
 from typing import Any, cast, Optional, TYPE_CHECKING, Union
 
@@ -71,9 +72,19 @@ class FedoraMessagingProtocolV2(TwistedProtocolConnection):
     name = "FedoraMessaging:Protocol"
 
     def __init__(self, parameters: pika.connection.Parameters, confirms: bool = True):
-        # Pika annotates this as ConnectionParameters, but the adapter works with any
-        # Parameters subclass and fedora-messaging passes a URLParameters.
-        TwistedProtocolConnection.__init__(self, parameters)  # type: ignore[arg-type]
+        with warnings.catch_warnings():
+            # Pika 1.5 deprecates TwistedProtocolConnection in favour of pika.Connection,
+            # which is removed in Pika 2.0. Our users cannot act on this, and the warning is
+            # a hard error for anyone running with warnings-as-errors, so don't let it escape.
+            # Tracked separately: fedora-messaging must migrate before Pika 2.0.
+            warnings.filterwarnings(
+                "ignore",
+                message=r".*will be removed in Pika 2\.0",
+                category=DeprecationWarning,
+            )
+            # Pika annotates this as ConnectionParameters, but the adapter works with any
+            # Parameters subclass and fedora-messaging passes a URLParameters.
+            TwistedProtocolConnection.__init__(self, parameters)  # type: ignore[arg-type]
         self._confirms = confirms
         self._channel: Union[TwistedChannel, None] = None
         self._publish_channel: Union[TwistedChannel, None] = None
@@ -184,7 +195,11 @@ class FedoraMessagingProtocolV2(TwistedProtocolConnection):
             # In other cases, try to publish again
             yield self.publish(message, exchange)
         except (
-            pika.exceptions.ConnectionClosed,
+            # Pika 1.5 reports the real reason to pending deferreds (ConnectionClosedByBroker,
+            # AMQPHeartbeatTimeout, ConnectionBlockedTimeout, MessageBodyTooLargeError, ...)
+            # rather than twisted's ConnectionDone. They all derive from AMQPConnectionError.
+            # A peer that drops the connection still reports ConnectionDone/ConnectionLost.
+            pika.exceptions.AMQPConnectionError,
             error.ConnectionLost,
             error.ConnectionDone,
         ) as e:

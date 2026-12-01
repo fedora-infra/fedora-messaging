@@ -480,6 +480,17 @@ class TestConsumer:
         yield self.consumer.result
 
 
+class TestRestartConsuming:
+    """Unit tests for resuming consumption after the broker closes the channel."""
+
+    def test_restart_failure_is_reported(self, caplog):
+        """A failed attempt to resume consuming is logged, not swallowed."""
+        consumer = _make_consumer_with_callback(Mock())
+        consumer._restart_consuming_errback(Failure(RuntimeError("queue is gone")))
+        assert "Failed to resume consuming" in caplog.text
+        assert "queue is gone" in caplog.text
+
+
 @pytest.mark.parametrize("mock_class", [Mock, AsyncMock])
 class TestConsumerCallback:
     """Unit tests for the Consumer class with a sync or async callback."""
