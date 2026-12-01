@@ -35,6 +35,11 @@ the :class:`pika.connection.URLParameters` documentation. This defaults to
           any connection-related setting won't apply as Twisted manages the
           TCP/TLS connection.
 
+.. note:: Since pika 1.5, an inbound message whose body is larger than
+          ``max_inbound_message_body_size`` (64 MiB by default) closes the connection. If
+          your broker is configured to allow larger messages, raise the limit by adding
+          ``?max_inbound_message_body_size=<bytes>`` to this URL, up to 512 MiB.
+
 
 .. _conf-passive-declares:
 

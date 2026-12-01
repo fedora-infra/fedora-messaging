@@ -659,7 +659,11 @@ def test_twisted_consume_consumer_timeout(consumer_timeout, queue_and_binding, c
         else:
             raise exceptions.HaltConsumer()
 
-    consumers = yield api.twisted_consume(callback, bindings, queues)
+    # Only ever hold one unacknowledged delivery. Since pika 1.5 replies Basic.CancelOk
+    # immediately, a second unacknowledged delivery timing out after the cancellation makes
+    # the broker close the channel with 406 instead, which makes this test race.
+    with mock.patch.dict(config.conf, {"qos": {"prefetch_size": 0, "prefetch_count": 1}}):
+        consumers = yield api.twisted_consume(callback, bindings, queues)
 
     # Wait for a message to get through, and then send
     # the second and wait for the consumer to finish

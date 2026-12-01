@@ -323,7 +323,7 @@ class Consumer:
                 "in the fedora-messaging configuration file. Consuming will resume, starting "
                 "with the last processed message again."
             )
-            self._restart_consuming()
+            self._restart_consuming().addErrback(self._restart_consuming_errback)
         elif failure.check(pika.exceptions.AMQPError):
             _std_log.exception(
                 "An unexpected AMQP error occurred; the connection should "
@@ -339,6 +339,19 @@ class Consumer:
             return
         self._channel = yield self._protocol._allocate_channel()
         yield self.consume()
+
+    def _restart_consuming_errback(self, failure: Failure) -> None:
+        """Report a failure to resume consuming instead of swallowing it.
+
+        Without this the Deferred from :meth:`_restart_consuming` has no errback, so a
+        failure to re-allocate the channel or re-register the consumer (for example because
+        the queue is gone) is lost and the consumer hangs without ever firing ``result``.
+        """
+        _std_log.error(
+            "Failed to resume consuming for %r: %s",
+            self,
+            failure.getErrorMessage(),
+        )
 
     @defer.inlineCallbacks
     def cancel(self) -> Generator[defer.Deferred[Any], Any]:
