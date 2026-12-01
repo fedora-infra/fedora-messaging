@@ -22,6 +22,7 @@ from collections.abc import Generator
 from typing import Any, cast, Optional, TYPE_CHECKING, Union
 
 import pika
+import pika.connection
 import pika.exceptions
 import pika.frame
 from pika.adapters.twisted_connection import TwistedChannel, TwistedProtocolConnection
@@ -70,7 +71,9 @@ class FedoraMessagingProtocolV2(TwistedProtocolConnection):
     name = "FedoraMessaging:Protocol"
 
     def __init__(self, parameters: pika.connection.Parameters, confirms: bool = True):
-        TwistedProtocolConnection.__init__(self, parameters)
+        # Pika annotates this as ConnectionParameters, but the adapter works with any
+        # Parameters subclass and fedora-messaging passes a URLParameters.
+        TwistedProtocolConnection.__init__(self, parameters)  # type: ignore[arg-type]
         self._confirms = confirms
         self._channel: Union[TwistedChannel, None] = None
         self._publish_channel: Union[TwistedChannel, None] = None
@@ -104,7 +107,6 @@ class FedoraMessagingProtocolV2(TwistedProtocolConnection):
             return channel
 
     @defer.inlineCallbacks
-    # TODO: bug in types-pika: this can also return a Deferred[TwistedProtocolConnection]
     # TODO: check what version of Pika is in EL7, we may not need the "res" argument
     def connectionReady(  # type: ignore
         self, res: Any = None
@@ -287,8 +289,7 @@ class FedoraMessagingProtocolV2(TwistedProtocolConnection):
                 args = exchange.copy()
                 args.setdefault("passive", config.conf["passive_declares"])
                 try:
-                    # TODO: Bug in types-pika: this actually takes a string for exchange_type
-                    yield channel.exchange_declare(**args)  # type: ignore
+                    yield channel.exchange_declare(**args)
                 except pika.exceptions.ChannelClosed as e:
                     raise BadDeclaration("exchange", args, e) from e
         finally:
@@ -426,7 +427,8 @@ class FedoraMessagingProtocolV2(TwistedProtocolConnection):
         _std_log.info("Finished canceling %d consumers", len(self._consumers))
 
         try:
-            yield self.close()
+            # Pika 1.5 types close() as returning Deferred | None.
+            yield defer.maybeDeferred(self.close)
         except pika.exceptions.ConnectionWrongStateError:
             pass  # Already closing, not a problem since that's what we want.
         self._consumers = {}
