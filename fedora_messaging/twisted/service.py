@@ -19,6 +19,8 @@ from collections.abc import Generator
 from typing import Any, cast, Optional, TYPE_CHECKING, Union
 
 import pika
+import pika.connection
+import pika.credentials
 from pika import SSLOptions
 from twisted.application import service
 from twisted.application.internet import SSLClient, TCPClient

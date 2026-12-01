@@ -212,7 +212,7 @@ myst_heading_anchors = 3
 # Example configuration for intersphinx: refer to the Python standard library.
 intersphinx_mapping = {
     "python": ("https://docs.python.org/3", None),
-    "pika": ("https://pika.readthedocs.io/en/latest/", None),
+    "pika": ("https://pika.github.io/pika/latest/", None),
     "jsonschema": ("https://python-jsonschema.readthedocs.io/en/latest/", None),
     "blinker": ("https://blinker.readthedocs.io/en/stable/", None),
     "Twisted": ("https://docs.twisted.org/en/stable/api/", None),

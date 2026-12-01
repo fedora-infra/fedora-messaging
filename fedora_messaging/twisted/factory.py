@@ -20,6 +20,7 @@ from collections.abc import Generator
 from typing import Any, cast, NamedTuple, Optional, TYPE_CHECKING, Union
 
 import pika
+import pika.connection
 import pika.exceptions
 from twisted.internet import defer, error, protocol
 from twisted.python.failure import Failure
@@ -175,10 +176,13 @@ class FedoraMessagingFactoryV2(protocol.ReconnectingClientFactory):
             # Renew the deferred to handle reconnections.
             self._client_deferred = defer.Deferred()
 
-        client.ready.addCallback(on_ready)
-        client.ready.addErrback(on_ready_connection_errback)
-        client.ready.addErrback(on_ready_declaration_errback)
-        client.ready.addErrback(general_errback)
+        # Pika 1.5 types (and clears) ``ready`` as Optional: it is reset to None as soon as
+        # it fires. It is always set on a freshly-built protocol, which is what we have here.
+        ready = cast(defer.Deferred[Any], client.ready)
+        ready.addCallback(on_ready)
+        ready.addErrback(on_ready_connection_errback)
+        ready.addErrback(on_ready_declaration_errback)
+        ready.addErrback(general_errback)
         return client
 
     @defer.inlineCallbacks

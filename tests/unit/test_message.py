@@ -37,6 +37,30 @@ class TestGetMessage:
             message.get_message("", msg._properties, b"{}")
         assert excinfo.value.summary == "42 is not one of [10, 20, 30, 40]"
 
+    def test_bytes_content_encoding(self):
+        """A content encoding that arrives as bytes is decoded, not passed to bytes.decode.
+
+        Pika 1.5 falls back to raw bytes for a shortstr that is not valid UTF-8, and
+        ``body.decode(b"utf-8")`` is a TypeError rather than a ValidationError.
+        """
+        msg = message.Message()
+        msg._properties.content_encoding = b"utf-8"
+
+        received_msg = message.get_message(
+            msg._encoded_routing_key, msg._properties, msg._encoded_body
+        )
+        assert isinstance(received_msg, message.Message)
+        assert msg._properties.content_encoding == "utf-8"
+
+    def test_unknown_content_encoding(self, caplog):
+        """An encoding Python does not know fails validation rather than LookupError."""
+        msg = message.Message()
+        msg._properties.content_encoding = "not-a-real-codec"
+
+        with pytest.raises(exceptions.ValidationError):
+            message.get_message(msg._encoded_routing_key, msg._properties, msg._encoded_body)
+        assert "Unknown content encoding" in caplog.text
+
     def test_missing_headers(self):
         """Assert missing headers results in a default message."""
         msg = message.Message()
