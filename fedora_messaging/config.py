@@ -292,7 +292,7 @@ import copy
 import logging
 import logging.config
 import os
-from collections.abc import Coroutine, Mapping, Sequence
+from collections.abc import Coroutine, Sequence
 from importlib.metadata import version
 from typing import (
     Any,
@@ -356,7 +356,8 @@ class _QueueConfig(TypedDict):
     durable: bool
     auto_delete: bool
     exclusive: bool
-    arguments: Mapping[str, Any]
+    # ``dict`` rather than ``Mapping`` because that is what pika's annotations require.
+    arguments: dict[str, Any]
 
 
 class QueueConfig(_QueueConfig, total=False):
@@ -377,7 +378,8 @@ class NamedQueueConfig(QueueConfig):
 class BaseExchangeConfig(TypedDict):
     durable: bool
     auto_delete: bool
-    arguments: Union[Mapping[str, Any], None]
+    # ``dict`` rather than ``Mapping`` because that is what pika's annotations require.
+    arguments: Union[dict[str, Any], None]
 
 
 class _ExchangeDefinition(BaseExchangeConfig):

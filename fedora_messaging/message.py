@@ -243,8 +243,18 @@ def get_message(routing_key: str, properties: pika.BasicProperties, body: bytes)
     if properties.content_encoding is None:
         _log.error("Message arrived without a content encoding")
         properties.content_encoding = "utf-8"
+    elif isinstance(properties.content_encoding, bytes):
+        # Pika 1.5 falls back to bytes for a shortstr that is not valid UTF-8.
+        properties.content_encoding = properties.content_encoding.decode("utf-8", "replace")
     try:
         body_str = body.decode(properties.content_encoding)
+    except LookupError as e:
+        _log.error(
+            "Unknown content encoding %r on message body %r",
+            properties.content_encoding,
+            body,
+        )
+        raise ValidationError(e) from e
     except UnicodeDecodeError as e:
         _log.error(
             "Unable to decode message body %r with %s content encoding",

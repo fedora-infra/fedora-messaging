@@ -193,7 +193,13 @@ class Consumer:
             self._tag,
         )
         try:
-            topic: str = delivery_frame.routing_key or ""
+            routing_key = delivery_frame.routing_key or ""
+            # Pika 1.5 falls back to bytes for a shortstr that is not valid UTF-8.
+            topic: str = (
+                routing_key.decode("utf-8", "replace")
+                if isinstance(routing_key, bytes)
+                else routing_key
+            )
             message = get_message(topic, properties, body)
             message.queue = self.queue
         except ValidationError:
@@ -201,7 +207,7 @@ class Consumer:
                 "Message id %s did not pass validation; ignoring message",
                 properties.message_id,
             )
-            channel.basic_nack(delivery_tag=delivery_frame.delivery_tag, requeue=False)
+            channel.basic_nack(delivery_tag=delivery_frame.delivery_tag or 0, requeue=False)
             return
 
         self.stats.received += 1
@@ -219,16 +225,16 @@ class Consumer:
             yield d
         except Nack:
             _std_log.warning("Returning message id %s to the queue", properties.message_id)
-            channel.basic_nack(delivery_tag=delivery_frame.delivery_tag, requeue=True)
+            channel.basic_nack(delivery_tag=delivery_frame.delivery_tag or 0, requeue=True)
             self.stats.rejected += 1
         except Drop:
             _std_log.warning("Consumer requested message id %s be dropped", properties.message_id)
-            channel.basic_nack(delivery_tag=delivery_frame.delivery_tag, requeue=False)
+            channel.basic_nack(delivery_tag=delivery_frame.delivery_tag or 0, requeue=False)
             self.stats.dropped += 1
         except HaltConsumer as e:
             _std_log.info("Consumer indicated it wishes consumption to halt, shutting down")
             if e.requeue:
-                channel.basic_nack(delivery_tag=delivery_frame.delivery_tag, requeue=True)
+                channel.basic_nack(delivery_tag=delivery_frame.delivery_tag or 0, requeue=True)
                 self.stats.rejected += 1
             else:
                 channel.basic_ack(delivery_tag=delivery_frame.delivery_tag or 0)
@@ -358,11 +364,7 @@ class Consumer:
         self._running = False
         yield self._read_loop
         try:
-            # TODO: bug in types-pika
-            yield cast(
-                defer.Deferred["pika.frame.Method[pika.spec.Basic.CancelOk]"],
-                self._channel.basic_cancel(consumer_tag=self._tag),
-            )
+            yield self._channel.basic_cancel(consumer_tag=self._tag)
         except pika.exceptions.AMQPChannelError:
             # Consumers are tied to channels, so if this channel is dead the
             # consumer should already be canceled (and we can't get to it anyway)
