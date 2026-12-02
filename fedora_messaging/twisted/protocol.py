@@ -112,10 +112,7 @@ class FedoraMessagingProtocolV2(TwistedProtocolConnection):
         _std_log.debug("Created AMQP channel id %d", channel.channel_number)
         if self._confirms:
             yield channel.confirm_delivery()
-        if config.COMPAT_TWISTED_USE_RETURNVALUE:
-            defer.returnValue(channel)  # pragma: no cover
-        else:
-            return channel
+        return channel
 
     @defer.inlineCallbacks
     # TODO: check what version of Pika is in EL7, we may not need the "res" argument
@@ -132,10 +129,7 @@ class FedoraMessagingProtocolV2(TwistedProtocolConnection):
                 versions lower than 1.0.0.
         """
         self._channel = yield self._allocate_channel()
-        if config.COMPAT_TWISTED_USE_RETURNVALUE:
-            defer.returnValue(self)  # pragma: no cover
-        else:
-            return self
+        return self
 
     @defer.inlineCallbacks
     def publish(
@@ -244,10 +238,7 @@ class FedoraMessagingProtocolV2(TwistedProtocolConnection):
         """
         if queue in self._consumers:
             self._consumers[queue].callback = callback
-            if config.COMPAT_TWISTED_USE_RETURNVALUE:
-                defer.returnValue(self._consumers[queue])  # pragma: no cover
-            else:
-                return self._consumers[queue]
+            return self._consumers[queue]
 
         if previous_consumer is not None:
             consumer = previous_consumer
@@ -262,10 +253,7 @@ class FedoraMessagingProtocolV2(TwistedProtocolConnection):
 
         self._consumers[queue] = consumer
         _std_log.info("Successfully registered AMQP consumer %r", consumer)
-        if config.COMPAT_TWISTED_USE_RETURNVALUE:
-            defer.returnValue(consumer)  # pragma: no cover
-        else:
-            return consumer
+        return consumer
 
     @defer.inlineCallbacks
     def declare_exchanges(
@@ -361,10 +349,7 @@ class FedoraMessagingProtocolV2(TwistedProtocolConnection):
                 channel.close()
             except pika.exceptions.AMQPError:
                 pass  # pika doesn't handle repeated closes gracefully
-        if config.COMPAT_TWISTED_USE_RETURNVALUE:
-            defer.returnValue(result_queues)  # pragma: no cover
-        else:
-            return result_queues
+        return result_queues
 
     @defer.inlineCallbacks
     def declare_queue(
@@ -375,10 +360,7 @@ class FedoraMessagingProtocolV2(TwistedProtocolConnection):
         argument.
         """
         names = yield self.declare_queues([queue])
-        if config.COMPAT_TWISTED_USE_RETURNVALUE:
-            defer.returnValue(names[0])  # pragma: no cover
-        else:
-            return names[0]
+        return names[0]
 
     @defer.inlineCallbacks
     def bind_queues(self, bindings: list[BindingArgument]) -> Generator[defer.Deferred[Any], Any]:
