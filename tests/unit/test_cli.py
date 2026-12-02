@@ -404,6 +404,17 @@ class TestConsumeCallback:
         assert 1 == mock_reactor.stop.call_count
         assert 15 == cli._exit_code
 
+    def test_errback_redelivery_limit(self, mock_reactor):
+        """Assert exit code is 16 when a message exceeded max_redeliveries."""
+        consumers = (consumer.Consumer(),)
+        e = exceptions.RedeliveryLimitExceeded(message_id="msg-1", redeliveries=11, limit=10)
+        f = failure.Failure(e, exceptions.RedeliveryLimitExceeded)
+        cli._consume_callback(consumers)
+
+        consumers[0].result.errback(f)
+        assert 1 == mock_reactor.stop.call_count
+        assert 16 == cli._exit_code
+
     @mock.patch("fedora_messaging.cli._log")
     def test_errback_general_exception(self, mock_log, mock_reactor):
         """Assert exit code is 1 when an unexpected error occurs."""
