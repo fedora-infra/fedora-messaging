@@ -238,6 +238,23 @@ The ``consume`` command can exit for a number of reasons:
 
     An unexpected general exception is raised by your consumer callback.
 
+``14``
+
+    The connection to the broker could not be established, or was lost while
+    the consumer was being set up. Check the ``amqp_url`` setting, the TLS
+    configuration, and that the broker is reachable.
+
+``15``
+
+    The user does not have permission on the queue or exchange the consumer
+    uses. The broker administrators should be consulted in this case.
+
+``16``
+
+    The same message came back more times than the :ref:`conf-max-redeliveries`
+    setting allows, so the consumer returned it to the queue and stopped. Deal
+    with that message, or raise the setting.
+
 Additionally, consumer callbacks can cause the command to exit with a custom
 exit code. Consult the consumer's documentation to see what error codes it uses.
 
