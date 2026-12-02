@@ -6,6 +6,7 @@
 
 import errno
 import os
+import re
 import sys
 from unittest import mock
 
@@ -919,3 +920,35 @@ def test_callback_filesystem_wrong_code(tmp_path):
         f.write("this is not valid python")
     with pytest.raises(click.ClickException):
         cli._callback_from_filesystem(f"{callback_path}:cb")
+
+
+class TestExitCodes:
+    """Every exit code the CLI can produce must be documented.
+
+    The codes are part of the CLI's contract with whatever supervises it, and the
+    reference lives in the CLI documentation. Adding a code without documenting it is
+    otherwise silent.
+
+    Note: this module is itself loaded by ``--callback-file`` in the tests above, and
+    that loader executes it without setting ``__file__``. Locate files through
+    ``pytestconfig`` rather than ``__file__`` anywhere in this module.
+    """
+
+    @staticmethod
+    def _docs(pytestconfig):
+        return (
+            pytestconfig.rootpath / "docs" / "user-guide" / "cli" / "fedora-messaging.rst"
+        ).read_text()
+
+    def test_every_exit_code_is_documented(self, pytestconfig):
+        documented = set(re.findall(r"^``(\d+)``$", self._docs(pytestconfig), re.M))
+        missing = {
+            f"{code.value} ({code.name})"
+            for code in cli.ExitCode
+            if str(code.value) not in documented
+        }
+        assert missing == set(), "exit codes missing from the CLI documentation"
+
+    def test_exit_codes_are_unique(self):
+        values = [code.value for code in cli.ExitCode]
+        assert len(values) == len(set(values))
