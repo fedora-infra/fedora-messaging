@@ -156,6 +156,41 @@ class ConsumerCanceled(ConsumeException):
     """
 
 
+class RedeliveryLimitExceeded(ConsumeException):
+    """
+    Raised when the broker has redelivered the same message more times than the
+    :ref:`conf-max-redeliveries` setting allows.
+
+    This means the consumer is not making progress on that message: it keeps coming
+    back, either because the callback requeues it or because the broker returns it
+    when the channel or connection goes away. The message is requeued one last time
+    and the consumer halts, so the message is not lost and an administrator can
+    decide what to do with it.
+
+    Args:
+        message_id: The ``message_id`` property of the message that kept coming back.
+        redeliveries: The number of times the message had already been redelivered.
+        limit: The configured :ref:`conf-max-redeliveries` value.
+    """
+
+    def __init__(
+        self,
+        message_id: Optional[str] = None,
+        redeliveries: Optional[int] = None,
+        limit: Optional[int] = None,
+    ):
+        super().__init__(message_id, redeliveries, limit)
+        self.message_id = message_id
+        self.redeliveries = redeliveries
+        self.limit = limit
+
+    def __str__(self) -> str:
+        return (
+            f"Message {self.message_id} has been redelivered {self.redeliveries} times, "
+            f"which is more than the configured limit of {self.limit}"
+        )
+
+
 class Nack(ConsumeException):
     """
     Consumer callbacks should raise this to indicate they wish the message they

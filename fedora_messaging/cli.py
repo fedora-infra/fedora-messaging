@@ -360,6 +360,14 @@ def _consume_callback(consumers: Sequence["Consumer"]) -> None:
                     "The consumer could not proceed because of a permissions problem: %s",
                     str(failure.value),
                 )
+            elif failure.check(exceptions.RedeliveryLimitExceeded):
+                failure.value = cast(exceptions.RedeliveryLimitExceeded, failure.value)
+                _exit_code = 16
+                _log.error(
+                    "%s. It has been returned to the queue and the consumer has stopped; "
+                    "deal with that message, or raise the max_redeliveries setting.",
+                    str(failure.value),
+                )
             else:
                 _exit_code = 13
                 _log.error("Unexpected error occurred in consumer %r: %r", consumer, failure)

@@ -24,6 +24,7 @@ from ..exceptions import (
     HaltConsumer,
     Nack,
     PermissionException,
+    RedeliveryLimitExceeded,
     ValidationError,
 )
 from ..message import get_message
@@ -97,6 +98,10 @@ class Consumer:
         # called to remove itself from the protocol and its factory so it doesn't
         # restart on the next connection.
         self._protocol: Union[FedoraMessagingProtocolV2, None] = None
+        # How many times each in-flight message has been delivered to us, keyed by
+        # message_id. An entry only lives as long as the message keeps coming back:
+        # it is dropped once the message is acknowledged or discarded.
+        self._deliveries: dict[str, int] = {}
         # Message statistics
         self.stats = ConsumerStatistics()
 
@@ -192,6 +197,8 @@ class Consumer:
             delivery_frame.delivery_tag,
             self._tag,
         )
+        if self._too_many_redeliveries(channel, delivery_frame, properties):
+            return
         try:
             routing_key = delivery_frame.routing_key or ""
             # Pika 1.5 falls back to bytes for a shortstr that is not valid UTF-8.
@@ -205,9 +212,10 @@ class Consumer:
         except ValidationError:
             _std_log.warning(
                 "Message id %s did not pass validation; ignoring message",
-                properties.message_id,
+                self._message_id(properties),
             )
             channel.basic_nack(delivery_tag=delivery_frame.delivery_tag or 0, requeue=False)
+            self._forget_delivery(properties)
             return
 
         self.stats.received += 1
@@ -216,7 +224,7 @@ class Consumer:
             _std_log.info(
                 "Consuming message from topic %s (message id %s)",
                 message.topic,
-                properties.message_id,
+                self._message_id(properties),
             )
             if is_coro(self.callback):
                 d = defer.Deferred.fromFuture(asyncio.ensure_future(self.callback(message)))
@@ -224,12 +232,15 @@ class Consumer:
                 d = threads.deferToThread(self.callback, message)
             yield d
         except Nack:
-            _std_log.warning("Returning message id %s to the queue", properties.message_id)
+            _std_log.warning("Returning message id %s to the queue", self._message_id(properties))
             channel.basic_nack(delivery_tag=delivery_frame.delivery_tag or 0, requeue=True)
             self.stats.rejected += 1
         except Drop:
-            _std_log.warning("Consumer requested message id %s be dropped", properties.message_id)
+            _std_log.warning(
+                "Consumer requested message id %s be dropped", self._message_id(properties)
+            )
             channel.basic_nack(delivery_tag=delivery_frame.delivery_tag or 0, requeue=False)
+            self._forget_delivery(properties)
             self.stats.dropped += 1
         except HaltConsumer as e:
             _std_log.info("Consumer indicated it wishes consumption to halt, shutting down")
@@ -249,10 +260,75 @@ class Consumer:
             _std_log.info(
                 "Successfully consumed message from topic %s (message id %s)",
                 message.topic,
-                properties.message_id,
+                self._message_id(properties),
             )
             channel.basic_ack(delivery_tag=delivery_frame.delivery_tag or 0)
+            self._forget_delivery(properties)
             self.stats.processed += 1
+
+    @staticmethod
+    def _message_id(properties: pika.BasicProperties) -> Optional[str]:
+        """The identity a message keeps across redeliveries, or None if it has none."""
+        message_id = properties.message_id
+        if isinstance(message_id, bytes):
+            # Pika 1.5 falls back to bytes for a shortstr that is not valid UTF-8.
+            return message_id.decode("utf-8", "replace")
+        return message_id
+
+    def _forget_delivery(self, properties: pika.BasicProperties) -> None:
+        """Stop counting a message that will not be delivered to us again."""
+        key = self._message_id(properties)
+        if key is not None:
+            self._deliveries.pop(key, None)
+
+    def _too_many_redeliveries(
+        self,
+        channel: TwistedChannel,
+        delivery_frame: "pika.spec.Basic.Deliver",
+        properties: pika.BasicProperties,
+    ) -> bool:
+        """Check whether this message has come back more often than we allow.
+
+        A message that keeps being redelivered stops the consumer making progress, so
+        past :ref:`conf-max-redeliveries` redeliveries we requeue it one last time and
+        halt. The message is left on the queue for an administrator to deal with.
+
+        Returns:
+            True if the caller should stop processing this message.
+        """
+        limit = config.conf["max_redeliveries"]
+        key = self._message_id(properties)
+        if limit is None or key is None:
+            # Either the limit is disabled, or the message carries no message_id and
+            # there is nothing stable to count it by.
+            return False
+
+        redeliveries = self._deliveries.get(key, 0)
+        if redeliveries > limit:
+            _std_log.error(
+                "Message %s has been redelivered %d times, more than the configured "
+                "max_redeliveries of %d; requeueing it and halting %r",
+                key,
+                redeliveries,
+                limit,
+                self,
+            )
+            channel.basic_nack(delivery_tag=delivery_frame.delivery_tag or 0, requeue=True)
+            self._forget_delivery(properties)
+            if self._protocol is not None:
+                # Don't come back for it on the next connection.
+                self._protocol._forget_consumer(self.queue)
+            self._running = False
+            if not self.result.called:
+                self.result.errback(
+                    fail=RedeliveryLimitExceeded(
+                        message_id=key, redeliveries=redeliveries, limit=limit
+                    )
+                )
+            return True
+
+        self._deliveries[key] = redeliveries + 1
+        return False
 
     def _on_cancel_callback(
         self, frame: Optional["pika.frame.Method[pika.spec.Basic.Cancel]"]

@@ -12,6 +12,7 @@ import pytest
 from twisted.internet import defer, error
 from twisted.python.failure import Failure
 
+from fedora_messaging import config
 from fedora_messaging.exceptions import (
     ConnectionException,
     ConsumerCanceled,
@@ -19,6 +20,7 @@ from fedora_messaging.exceptions import (
     HaltConsumer,
     Nack,
     PermissionException,
+    RedeliveryLimitExceeded,
 )
 from fedora_messaging.twisted.consumer import Consumer
 
@@ -49,7 +51,7 @@ def _queue_contents(consumer, values):
     yield defer.CancelledError()
 
 
-def _call_read_one(consumer, topic, headers, body):
+def _call_read_one(consumer, topic, headers, body, message_id=None):
     """Prepare arguments for the _read_one() method and call it."""
     # consumer = self.protocol._consumers["my_queue_name"]
     full_headers = {
@@ -62,7 +64,7 @@ def _call_read_one(consumer, topic, headers, body):
         (
             consumer._channel,
             pika.spec.Basic.Deliver(routing_key=topic, delivery_tag=42),
-            pika.spec.BasicProperties(headers=full_headers),
+            pika.spec.BasicProperties(headers=full_headers, message_id=message_id),
             json.dumps(body).encode("utf-8"),
         )
     )
@@ -577,3 +579,132 @@ class TestConsumerCallback:
         channel.basic_nack.assert_called_with(delivery_tag=0, multiple=True, requeue=True)
         assert consumer.stats.received == 1
         assert consumer.stats.failed == 1
+
+
+def _errback_value(consumer):
+    """Pull the exception out of the consumer's errbacked result deferred."""
+    failures = []
+    consumer.result.addErrback(lambda f: failures.append(f.value))
+    assert failures, "the result deferred did not errback"
+    return failures[0]
+
+
+@pytest_twisted.inlineCallbacks
+def _redeliver(consumer, times, message_id="msg-1"):
+    """Deliver the same message ``times`` times over."""
+    for _ in range(times):
+        yield _call_read_one(consumer, "testing.topic", {}, {"key": "value"}, message_id=message_id)
+
+
+def _running_consumer(side_effect=None):
+    consumer = _make_consumer_with_callback(Mock(side_effect=side_effect))
+    consumer._running = True
+    return consumer
+
+
+class TestRedeliveryLimit:
+    """Unit tests for the max_redeliveries bound on reconsuming the same message."""
+
+    @pytest_twisted.inlineCallbacks
+    def test_under_the_limit_keeps_consuming(self):
+        """The message is still processed on the last redelivery the limit allows."""
+        consumer = _running_consumer(side_effect=Nack())
+        # One initial delivery plus the ten redeliveries the default limit allows.
+        yield _redeliver(consumer, 11)
+        assert consumer.callback.call_count == 11
+        assert consumer.stats.rejected == 11
+        assert consumer._running is True
+        assert not consumer.result.called
+
+    @pytest_twisted.inlineCallbacks
+    def test_over_the_limit_halts(self):
+        """One redelivery past the limit requeues the message and halts the consumer."""
+        consumer = _running_consumer(side_effect=Nack())
+        yield _redeliver(consumer, 12)
+
+        # The twelfth delivery never reached the callback.
+        assert consumer.callback.call_count == 11
+        assert consumer._running is False
+        # It was returned to the queue rather than discarded.
+        channel = cast(MockChannel, consumer._channel)
+        channel.basic_nack.assert_called_with(delivery_tag=42, requeue=True)
+        # And the consumer will not be restarted on the next connection.
+        assert "my_queue_name" not in consumer._protocol._consumers
+
+        assert consumer.result.called
+        error = _errback_value(consumer)
+        assert isinstance(error, RedeliveryLimitExceeded)
+        assert error.message_id == "msg-1"
+        assert error.redeliveries == 11
+        assert error.limit == 10
+
+    @pytest_twisted.inlineCallbacks
+    def test_limit_is_configurable(self):
+        """A lower max_redeliveries halts sooner."""
+        consumer = _running_consumer(side_effect=Nack())
+        with patch.dict(config.conf, {"max_redeliveries": 2}):
+            yield _redeliver(consumer, 4)
+        assert consumer.callback.call_count == 3
+        assert consumer._running is False
+        assert _errback_value(consumer).limit == 2
+
+    @pytest_twisted.inlineCallbacks
+    def test_none_disables_the_limit(self):
+        """max_redeliveries = None lets a message come back forever."""
+        consumer = _running_consumer(side_effect=Nack())
+        with patch.dict(config.conf, {"max_redeliveries": None}):
+            yield _redeliver(consumer, 25)
+        assert consumer.callback.call_count == 25
+        assert consumer._running is True
+        assert not consumer.result.called
+
+    @pytest_twisted.inlineCallbacks
+    def test_message_without_an_id_is_not_counted(self):
+        """Without a message_id there is nothing stable to count by, so don't."""
+        consumer = _running_consumer(side_effect=Nack())
+        yield _redeliver(consumer, 25, message_id=None)
+        assert consumer.callback.call_count == 25
+        assert not consumer.result.called
+        assert consumer._deliveries == {}
+
+    @pytest_twisted.inlineCallbacks
+    def test_acknowledged_message_is_forgotten(self):
+        """A message that is successfully consumed stops being counted."""
+        consumer = _running_consumer()
+        yield _redeliver(consumer, 11)
+        assert consumer.stats.processed == 11
+        assert consumer._deliveries == {}
+        assert not consumer.result.called
+
+    @pytest_twisted.inlineCallbacks
+    def test_dropped_message_is_forgotten(self):
+        """A message the callback drops stops being counted."""
+        consumer = _running_consumer(side_effect=Drop())
+        yield _redeliver(consumer, 11)
+        assert consumer.stats.dropped == 11
+        assert consumer._deliveries == {}
+
+    @pytest_twisted.inlineCallbacks
+    def test_bytes_message_id_is_decoded(self):
+        """Pika 1.5 hands back bytes for a message_id that is not valid UTF-8."""
+        consumer = _running_consumer(side_effect=Nack())
+        yield _redeliver(consumer, 3, message_id=b"msg-bytes")
+        assert consumer._deliveries == {"msg-bytes": 3}
+
+    def test_redelivery_error_describes_itself(self):
+        """The exception renders the numbers an operator needs."""
+        error = RedeliveryLimitExceeded(message_id="msg-1", redeliveries=11, limit=10)
+        assert str(error) == (
+            "Message msg-1 has been redelivered 11 times, "
+            "which is more than the configured limit of 10"
+        )
+
+    @pytest_twisted.inlineCallbacks
+    def test_messages_are_counted_separately(self):
+        """Redeliveries of one message don't count against another."""
+        consumer = _running_consumer(side_effect=Nack())
+        yield _redeliver(consumer, 8, message_id="msg-1")
+        yield _redeliver(consumer, 8, message_id="msg-2")
+        assert consumer.callback.call_count == 16
+        assert not consumer.result.called
+        assert consumer._deliveries == {"msg-1": 8, "msg-2": 8}

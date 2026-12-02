@@ -261,7 +261,7 @@ def consume(
         # should know that I'll feel no sympathy for you as I'll almost
         # certainly be dead.
         eventual_result.wait(timeout=2**31)
-    except (ValueError, exceptions.HaltConsumer):
+    except (ValueError, exceptions.HaltConsumer, exceptions.RedeliveryLimitExceeded):
         raise
     except Exception:
         # https://crochet.readthedocs.io/en/stable/workarounds.html#missing-tracebacks

@@ -281,6 +281,25 @@ meaning there is no limit. The default settings are::
         'prefetch_size': 0,
     }
 
+.. _conf-max-redeliveries:
+
+max_redeliveries
+----------------
+How many times the broker may redeliver the same message before the consumer gives
+up on it. Defaults to ``10``; set it to ``None`` to never give up.
+
+A message comes back when the callback raises :class:`.Nack`, and also when the
+channel or the connection goes away before the message is acknowledged, since the
+broker then returns every unacknowledged message to the queue. A message that always
+comes back stops the consumer making progress, so once it has been redelivered more
+than this many times the consumer requeues it one last time and halts with
+:class:`.RedeliveryLimitExceeded`. The message is not lost, and the CLI exits with
+code 16 so a supervisor can report it rather than silently looping.
+
+Counting is per message, by its ``message_id`` property, and is kept in memory by
+the running consumer: a message published without a ``message_id`` is not counted,
+and restarting the consumer starts the count again.
+
 .. _conf-monitoring:
 
 monitoring
@@ -434,6 +453,7 @@ class ConfigType(TypedDict):
     queues: dict[str, QueueConfig]
     bindings: list[BindingConfig]
     qos: QOSConfig
+    max_redeliveries: Optional[int]
     callback: Optional[str]
     monitoring: dict[str, Any]
     consumer_config: dict[str, Any]
@@ -480,6 +500,7 @@ DEFAULTS: ConfigType = {
     },
     "bindings": [{"queue": _default_queue_name, "exchange": "amq.topic", "routing_keys": ["#"]}],
     "qos": {"prefetch_size": 0, "prefetch_count": 10},
+    "max_redeliveries": 10,
     "callback": None,
     "monitoring": {},
     "consumer_config": {},
