@@ -4,6 +4,7 @@
 
 """Unit tests for :module:`fedora_messaging.config`."""
 
+import re
 from unittest import mock
 
 import pytest
@@ -86,6 +87,29 @@ monitoring_config_without_port = b"[monitoring]\naddress = ''\n"
 
 class TestObj:
     pass
+
+
+class TestConfigDefinition:
+    """The three places a setting is declared must agree.
+
+    A setting lives in ``DEFAULTS``, in the ``ConfigType`` annotations, and in the
+    module docstring that becomes the configuration reference. Nothing but these tests
+    keeps them in step, and forgetting one is silent: a key missing from ``ConfigType``
+    still works at runtime, and an undocumented key still loads.
+    """
+
+    def test_defaults_match_configtype(self):
+        """Every default is annotated, and every annotation has a default."""
+        defaults = set(msg_config.DEFAULTS)
+        annotated = set(msg_config.ConfigType.__annotations__)
+        assert defaults - annotated == set(), "in DEFAULTS but missing from ConfigType"
+        assert annotated - defaults == set(), "in ConfigType but missing from DEFAULTS"
+
+    def test_every_setting_is_documented(self):
+        """Every default has a ``.. _conf-<name>:`` anchor in the reference docs."""
+        anchors = set(re.findall(r"\.\. _conf-([a-z0-9-]+):", msg_config.__doc__ or ""))
+        undocumented = {k for k in msg_config.DEFAULTS if k.replace("_", "-") not in anchors}
+        assert undocumented == set(), "settings with no .. _conf- anchor in the docstring"
 
 
 class TestValidateBindings:
