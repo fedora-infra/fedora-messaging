@@ -184,6 +184,27 @@ If the CLI is being used, it will halt with a non-zero exit code. If the API
 is being used directly, consult the API documentation for exact results, as
 the synchronous and asynchronous APIs communicate failures differently.
 
+Messages that keep coming back
+------------------------------
+
+Raising :class:`fedora_messaging.exceptions.Nack` returns the message to the
+queue, and so does losing the channel or the connection before the message is
+acknowledged: the broker returns everything that was not acknowledged. Either
+way the message is delivered again, which is usually what you want.
+
+A message that *always* comes back is a different matter: the consumer spends
+all its time on a message it can never finish, and no other message gets
+through. The :ref:`conf-max-redeliveries` setting bounds this. Once the same
+message has been redelivered more times than it allows (ten by default), the
+consumer returns it to the queue one last time and halts with
+:class:`fedora_messaging.exceptions.RedeliveryLimitExceeded`; the CLI exits with
+code 16. The message is not lost, so an administrator can move it aside, fix
+whatever makes the callback fail, or raise the limit.
+
+Messages are counted by their ``message_id`` property, in memory, by the running
+consumer. A message published without a ``message_id`` is not counted, and
+restarting the consumer starts the count over.
+
 
 Synchronous and Asynchronous Calls
 ----------------------------------

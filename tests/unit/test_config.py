@@ -20,6 +20,8 @@ topic_prefix = ""
 
 publish_priority = 42
 
+max_redeliveries = 5
+
 callback = "fedora_messaging.examples:print_msg"
 
 bindings = [
@@ -310,6 +312,7 @@ class TestLoad:
             qos={"prefetch_size": 25, "prefetch_count": 25},
             monitoring={},
             callback="fedora_messaging.examples:print_msg",
+            max_redeliveries=5,
             consumer_config={"example_key": "for my consumer"},
             tls={
                 "ca_cert": "/etc/pki/tls/certs/ca-bundle.crt",
