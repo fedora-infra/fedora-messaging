@@ -19,7 +19,8 @@ For an overview of Twisted clients, see the `Twisted client documentation
 
 import logging
 import warnings
-from collections.abc import Generator
+from collections.abc import Generator, Iterator
+from contextlib import contextmanager
 from typing import Any, cast, Optional, TYPE_CHECKING, Union
 
 import pika
@@ -45,6 +46,24 @@ if TYPE_CHECKING:
 
 
 _std_log = logging.getLogger(__name__)
+
+
+@contextmanager
+def _closing(channel: TwistedChannel) -> Iterator[TwistedChannel]:
+    """Close a short-lived channel once the caller is done declaring on it.
+
+    Declarations each run on their own channel, because a failed declaration makes the
+    broker close the channel. Closing one that the broker has already closed raises, and
+    pika does not handle a repeated close gracefully, so swallow it: there is nothing
+    left to clean up either way.
+    """
+    try:
+        yield channel
+    finally:
+        try:
+            channel.close()
+        except pika.exceptions.AMQPError:
+            pass
 
 
 class BindingArgument(config.BaseBinding):
@@ -287,7 +306,7 @@ class FedoraMessagingProtocolV2(TwistedProtocolConnection):
                 user does not have permissions to create the object.
         """
         channel: TwistedChannel = yield self._allocate_channel()
-        try:
+        with _closing(channel):
             for exchange in exchanges:
                 args = exchange.copy()
                 args.setdefault("passive", config.conf["passive_declares"])
@@ -295,11 +314,6 @@ class FedoraMessagingProtocolV2(TwistedProtocolConnection):
                     yield channel.exchange_declare(**args)
                 except pika.exceptions.ChannelClosed as e:
                     raise BadDeclaration("exchange", args, e) from e
-        finally:
-            try:
-                channel.close()
-            except pika.exceptions.AMQPError:
-                pass  # pika doesn't handle repeated closes gracefully
 
     @defer.inlineCallbacks
     def declare_queues(
@@ -333,7 +347,7 @@ class FedoraMessagingProtocolV2(TwistedProtocolConnection):
         """
         channel: TwistedChannel = yield self._allocate_channel()
         result_queues = []
-        try:
+        with _closing(channel):
             for queue in queues:
                 args = queue.copy()
                 args.setdefault("passive", config.conf["passive_declares"])
@@ -344,11 +358,6 @@ class FedoraMessagingProtocolV2(TwistedProtocolConnection):
                 except pika.exceptions.ChannelClosed as e:
                     raise BadDeclaration("queue", args, e) from e
                 result_queues.append(cast(str, frame.method.queue))
-        finally:
-            try:
-                channel.close()
-            except pika.exceptions.AMQPError:
-                pass  # pika doesn't handle repeated closes gracefully
         return result_queues
 
     @defer.inlineCallbacks
@@ -383,17 +392,12 @@ class FedoraMessagingProtocolV2(TwistedProtocolConnection):
                 not have permissions to create bindings.
         """
         channel: TwistedChannel = yield self._allocate_channel()
-        try:
+        with _closing(channel):
             for binding in bindings:
                 try:
                     yield channel.queue_bind(**binding)
                 except pika.exceptions.ChannelClosed as e:
                     raise BadDeclaration("binding", binding, e) from e
-        finally:
-            try:
-                channel.close()
-            except pika.exceptions.AMQPError:
-                pass  # pika doesn't handle repeated closes gracefully
 
     @defer.inlineCallbacks
     def halt(self) -> Generator[defer.Deferred[Any]]:
