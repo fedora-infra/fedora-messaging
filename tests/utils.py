@@ -8,8 +8,6 @@ from typing import cast
 
 from twisted.internet import defer, error, interfaces, protocol
 
-from fedora_messaging.config import COMPAT_TWISTED_USE_RETURNVALUE
-
 
 @defer.inlineCallbacks
 def get_available_port() -> Generator[defer.Deferred[int], None, int]:
@@ -26,7 +24,4 @@ def get_available_port() -> Generator[defer.Deferred[int], None, int]:
             continue
         else:
             yield twisted_port.stopListening()
-            if COMPAT_TWISTED_USE_RETURNVALUE:
-                defer.returnValue(port)
-            else:
-                return port
+            return port
