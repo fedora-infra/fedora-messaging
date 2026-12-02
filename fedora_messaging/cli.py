@@ -9,6 +9,7 @@ The ``fedora-messaging`` `Click`_ CLI.
 """
 
 import asyncio
+import enum
 import errno
 import importlib
 import logging
@@ -97,9 +98,35 @@ _datagrepper_help = (
 _limit_help = "The maximum number of messages to record."
 
 
+class ExitCode(enum.IntEnum):
+    """The exit codes the ``consume`` command can terminate with.
+
+    These are part of the CLI's contract with whatever supervises it, so each one is
+    documented in docs/user-guide/cli/fedora-messaging.rst and a test keeps the two in
+    step. A consumer callback can also pick its own code by raising
+    :class:`~fedora_messaging.exceptions.HaltConsumer` with an ``exit_code``.
+    """
+
+    #: A declaration failed: the object exists with different attributes, or the user
+    #: has no permission to create it.
+    BAD_DECLARATION = 10
+    #: An unexpected error while registering the consumer. This is a bug.
+    SETUP_FAILED = 11
+    #: The broker canceled the consumer, usually because its queue was deleted.
+    CONSUMER_CANCELED = 12
+    #: The consumer callback raised an unexpected exception.
+    CONSUMER_RAISED = 13
+    #: The connection to the broker could not be established or was lost.
+    CONNECTION_FAILED = 14
+    #: The user lacks permission on the queue or exchange.
+    NO_PERMISSION = 15
+    #: A message came back more often than :ref:`conf-max-redeliveries` allows.
+    REDELIVERY_LIMIT = 16
+
+
 # Global variable used to set the exit code in error handlers, then let
 # the reactor shut down gracefully, then exit with the proper code.
-_exit_code = 0
+_exit_code: int = 0
 
 
 @click.group()
@@ -299,20 +326,20 @@ def _consume_errback(failure: Failure) -> None:
             failure.value.obj_type,
             failure.value.reason,
         )
-        _exit_code = 10
+        _exit_code = ExitCode.BAD_DECLARATION
     elif failure.check(exceptions.PermissionException):
         failure.value = cast(exceptions.PermissionException, failure.value)
-        _exit_code = 15
+        _exit_code = ExitCode.NO_PERMISSION
         _log.error(
             "The consumer could not proceed because of a permissions problem: %s",
             str(failure.value),
         )
     elif failure.check(exceptions.ConnectionException):
         failure.value = cast(exceptions.ConnectionException, failure.value)
-        _exit_code = 14
+        _exit_code = ExitCode.CONNECTION_FAILED
         _log.error(failure.value.reason)
     else:
-        _exit_code = 11
+        _exit_code = ExitCode.SETUP_FAILED
         _log.exception(
             "An unexpected error (%r) occurred while registering the "
             "consumer, please report this bug.",
@@ -349,27 +376,27 @@ def _consume_callback(consumers: Sequence["Consumer"]) -> None:
                     )
             elif failure.check(exceptions.ConsumerCanceled):
                 failure.value = cast(exceptions.ConsumerCanceled, failure.value)
-                _exit_code = 12
+                _exit_code = ExitCode.CONSUMER_CANCELED
                 _log.error(
                     "The consumer was canceled server-side, check with system administrators."
                 )
             elif failure.check(exceptions.PermissionException):
                 failure.value = cast(exceptions.PermissionException, failure.value)
-                _exit_code = 15
+                _exit_code = ExitCode.NO_PERMISSION
                 _log.error(
                     "The consumer could not proceed because of a permissions problem: %s",
                     str(failure.value),
                 )
             elif failure.check(exceptions.RedeliveryLimitExceeded):
                 failure.value = cast(exceptions.RedeliveryLimitExceeded, failure.value)
-                _exit_code = 16
+                _exit_code = ExitCode.REDELIVERY_LIMIT
                 _log.error(
                     "%s. It has been returned to the queue and the consumer has stopped; "
                     "deal with that message, or raise the max_redeliveries setting.",
                     str(failure.value),
                 )
             else:
-                _exit_code = 13
+                _exit_code = ExitCode.CONSUMER_RAISED
                 _log.error("Unexpected error occurred in consumer %r: %r", consumer, failure)
             try:
                 cast(asyncioreactor.AsyncioSelectorReactor, reactor).stop()
