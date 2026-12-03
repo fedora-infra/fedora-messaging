@@ -110,6 +110,8 @@ jobs:
           - py313-integration
           - py314-integration
           - py315-integration
+          # Runs both suites against the oldest pika the package claims to support.
+          - pika-oldest
 
 
   # https://packaging.python.org/en/latest/guides/publishing-package-distribution-releases-using-github-actions-ci-cd-workflows/
