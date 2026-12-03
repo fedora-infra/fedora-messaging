@@ -138,6 +138,49 @@ class TestProtocol:
 
         return d
 
+    @pytest_twisted.inlineCallbacks
+    def test_halt(self):
+        """Assert halt cancels every consumer and then closes the connection."""
+        self.protocol._impl.is_closed = False
+        yield self.protocol.consume(lambda message: None, "my_queue")
+        assert 1 == len(self.protocol._consumers)
+
+        yield self.protocol.halt()
+
+        assert {} == self.protocol._consumers
+        assert self.protocol._channel is None
+        self.protocol._impl.close.assert_called_once()
+
+    @pytest_twisted.inlineCallbacks
+    def test_halt_already_closed(self):
+        """Assert halt gives up early when the connection is already gone.
+
+        There is no graceful stop available at that point, because a message being
+        processed can no longer be acknowledged.
+        """
+        self.protocol._impl.is_closed = True
+        self.protocol._channel = mock.Mock()
+
+        yield self.protocol.halt()
+
+        assert self.protocol._channel is None
+        self.protocol._impl.close.assert_not_called()
+
+    @pytest_twisted.inlineCallbacks
+    def test_halt_already_closing(self):
+        """Assert halt tolerates a connection that is already on its way out.
+
+        Pika raises ConnectionWrongStateError when the connection is closing, which is
+        the state halt is trying to reach anyway.
+        """
+        self.protocol._impl.is_closed = False
+        self.protocol.close = mock.Mock(side_effect=pika.exceptions.ConnectionWrongStateError())
+
+        yield self.protocol.halt()
+
+        assert {} == self.protocol._consumers
+        assert self.protocol._channel is None
+
     def test_forget_no_consumer(self):
         """Assert forgetting a non-existent consumer does nothing."""
         self.protocol._forget_consumer("my_invalid_queue")
