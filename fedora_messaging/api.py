@@ -45,10 +45,14 @@ __all__ = (
 
 # The Twisted service that consumers are registered with.
 _twisted_service: Union[service.FedoraMessagingServiceV2, None] = None
+# The reactor trigger that stops the service above. Kept so it can be removed again:
+# it holds a reference to the service, so dropping the global alone would leave a
+# stale service to be stopped at reactor shutdown.
+_shutdown_trigger: Union[tuple[Any, ...], None] = None
 
 
 def _init_twisted_service() -> service.FedoraMessagingServiceV2:
-    global _twisted_service
+    global _twisted_service, _shutdown_trigger
     if _twisted_service is not None:
         return _twisted_service
 
@@ -65,11 +69,42 @@ def _init_twisted_service() -> service.FedoraMessagingServiceV2:
     # Twisted is killing the underlying connection before stopService gets
     # called, so we need to add it as a pre-shutdown event to gracefully
     # finish up messages in progress.
-    cast(interfaces.IReactorCore, reactor).addSystemEventTrigger(
+    _shutdown_trigger = cast(interfaces.IReactorCore, reactor).addSystemEventTrigger(
         phase="before", eventType="shutdown", callable=_twisted_service.stopService
     )
 
     return _twisted_service
+
+
+def _forget_twisted_service() -> "defer.Deferred[Any]":
+    """Undo :func:`_init_twisted_service`: stop the service and drop it.
+
+    Clearing the global on its own is not enough. The service is started through
+    ``callWhenRunning`` and stopped through a reactor shutdown trigger, so a service
+    that is merely dereferenced keeps running, and is torn down at reactor shutdown
+    long after whoever created it has moved on. Tests that build a service need this
+    so they do not leave one behind.
+
+    Returns:
+        A Deferred that fires once the service has finished stopping. Wait on it if
+        you need the teardown to be complete before moving on.
+    """
+    global _twisted_service, _shutdown_trigger
+    if _shutdown_trigger is not None:
+        try:
+            # Cast to Any rather than IReactorCore: zope.interface declares interface
+            # methods without self, so a type checker reads removeSystemEventTrigger's
+            # only parameter as self and the method as taking no arguments at all.
+            cast(Any, reactor).removeSystemEventTrigger(_shutdown_trigger)
+        except (KeyError, ValueError):
+            # Already fired, or the reactor has been torn down under us.
+            pass
+        _shutdown_trigger = None
+    stopping, _twisted_service = _twisted_service, None
+    if stopping is None or not stopping.running:
+        return defer.succeed(None)
+    # Started by the callWhenRunning above, which cannot be unscheduled.
+    return defer.maybeDeferred(stopping.stopService)
 
 
 def _check_callback(callback: Union[type[object], config.CallbackType]) -> config.CallbackType:

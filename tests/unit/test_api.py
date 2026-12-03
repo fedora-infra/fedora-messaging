@@ -392,11 +392,33 @@ def test_consume_successful_halt():
         pytest.fail("Expected the consume call to immediately finish, not time out")
 
 
-@pytest.fixture
+@pytest.fixture(autouse=True)
 def clear_twisted_service():
-    api._twisted_service = None
+    """Make sure no test leaves a Twisted service behind.
+
+    Building one registers a reactor trigger that stops it at shutdown, so a service
+    that outlives its test is stopped long afterwards, outside any test. This is
+    autouse because the leak is silent: a test only has to reach
+    :func:`api._init_twisted_service` indirectly to cause it.
+    """
+    pytest_twisted.blockon(api._forget_twisted_service())
     yield
-    api._twisted_service = None
+    pytest_twisted.blockon(api._forget_twisted_service())
+
+
+@pytest_twisted.inlineCallbacks
+def test_forget_service_with_a_stale_trigger():
+    """Assert forgetting a service survives a trigger the reactor no longer knows.
+
+    The reactor raises if asked to remove a trigger it has already fired or never
+    had, which is not a reason to fail a teardown.
+    """
+    api._shutdown_trigger = ("shutdown", ("before", lambda: None, (), {}))
+
+    yield api._forget_twisted_service()
+
+    assert api._shutdown_trigger is None
+    assert api._twisted_service is None
 
 
 def test_monitoring_enabled(clear_twisted_service, available_port):
