@@ -39,7 +39,7 @@ python = "^3.9.0"
 blinker = "^1.5"
 click = "^8.0.3"
 crochet = ">=1.12.0"
-jsonschema = "^3.2.0 || ^4.0.0"
+jsonschema = ">=3.2.0,<5"
 # The floor is exercised by the pika-oldest tox environment; keep the two in step.
 # Type checking needs 1.5, which the types environment pins separately.
 pika = ">=1.2.1,<2"
