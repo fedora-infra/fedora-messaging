@@ -160,6 +160,35 @@ the Python path to the class object, not the ``__call__`` method::
     $ fedora-messaging consume --callback=package_name.module:SaveMessage
 
 
+Consuming Messages with a Schema
+--------------------------------
+
+If the message schema package is installed, the callback receives an instance
+of the class that defines the message schema. If the schema package is not
+installed, the callback receives a plain
+:class:`fedora_messaging.message.Message` instead. Consumers can therefore use
+normal Python introspection to handle each message type:
+
+.. code-block:: python
+
+    from my_messages import MyMessageV1
+
+    def callback(message):
+        if isinstance(message, MyMessageV1):
+            print("Expected message:", message.body)
+        else:
+            print("Unhandled message on", message.topic)
+
+Do not assume that every message uses a schema class. A missing or outdated
+schema package results in the base ``Message`` class, and publishers may send
+messages without a schema. Inspecting ``message.topic`` and ``message.body``
+lets a callback handle both cases gracefully.
+
+See :ref:`messages` for how to define and distribute a message schema package,
+and the :doc:`Message Format <../api/wire-format>` documentation for the
+``fedora_messaging_schema`` header that maps a message to its class.
+
+
 Exceptions
 ----------
 

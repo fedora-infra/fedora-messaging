@@ -1,0 +1,1 @@
+Document how consumers receive typed message schema classes and how to fall back to the base ``Message`` class when a schema package is not installed.
