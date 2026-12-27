@@ -319,7 +319,9 @@ class Message:
             used to determine what messages to notify end users about and should be
             :data:`DEBUG`, :data:`INFO`, :data:`WARNING`, or :data:`ERROR`. The
             default is :data:`INFO`, and can be set as a class attribute or on
-            an instance-by-instance basis.
+            an instance-by-instance basis. An explicit severity overrides the
+            severity header in ``properties``; otherwise that header takes
+            precedence over the class default.
 
     Attributes:
         topic (str): The message topic as a unicode string. The topic
@@ -395,11 +397,21 @@ class Message:
             # Default is "" on base class
             self.topic = topic
 
-        headers = headers or {}
-        if severity:
+        if properties is not None:
+            self._properties = properties
+            if severity is None:
+                severity = cast(int, self._headers.get("fedora_messaging_severity", self.severity))
+        if severity is not None:
             self.severity = severity
-        self._properties = properties or self._build_properties(headers)
+        if properties is None:
+            self._properties = self._build_properties(headers or {})
         self.queue: Optional[str] = None
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        super().__setattr__(name, value)
+        # A property setter would be shadowed by schemas defining severity on the class.
+        if name == "severity" and hasattr(self, "_properties"):
+            self._headers["fedora_messaging_severity"] = value
 
     def _build_properties(self, headers: HeaderType) -> pika.BasicProperties:
         # Consumers use this to determine what schema to use and if they're out
@@ -460,7 +472,9 @@ class Message:
         .. note: If there's a reason users want to use this interface, it can
               be made public. Please file a bug if you feel you need this.
         """
-        return cast(Union[HeaderType, None], self._properties.headers) or {}
+        if self._properties.headers is None:
+            self._properties.headers = {}
+        return cast(HeaderType, self._properties.headers)
 
     @_headers.setter
     def _headers(self, value: HeaderType) -> None:
