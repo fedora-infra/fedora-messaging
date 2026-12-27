@@ -1,0 +1,3 @@
+Keep the severity header in sync when changing a message's severity. An explicit
+severity overrides a supplied AMQP header; otherwise the message inherits the
+header's severity.

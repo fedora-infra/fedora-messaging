@@ -131,6 +131,7 @@ class TestMessageDumps:
             priority=2,
         )
         test_msg = message.Message(body=test_body, topic=test_topic, properties=test_properties)
+        assert test_msg.severity == message.WARNING
 
         test_msg.queue = test_queue
         expected_json = (
@@ -459,6 +460,33 @@ class TestMessage:
         assert message.Message.severity == message.INFO
         msg = message.Message(severity=message.ERROR)
         assert msg._headers["fedora_messaging_severity"] == message.ERROR
+
+    def test_severity_changed_after_construction(self):
+        msg = message.Message()
+        msg.severity = message.ERROR
+
+        received = message.get_message(msg.topic, msg._properties, msg._encoded_body)
+        assert received.severity == message.ERROR
+
+    @pytest.mark.parametrize("headers", [None, {}, {"fedora_messaging_severity": message.WARNING}])
+    def test_severity_overrides_supplied_properties(self, headers):
+        properties = pika.BasicProperties(headers=headers, message_id="test id")
+        msg = message.Message(properties=properties, severity=message.ERROR)
+
+        assert message.loads(message.dumps(msg))[0].severity == message.ERROR
+
+    def test_severity_from_subclass_with_supplied_properties(self):
+        class WarningMessage(message.Message):
+            severity = message.WARNING
+
+        msg = WarningMessage(properties=pika.BasicProperties())
+        assert msg._headers["fedora_messaging_severity"] == message.WARNING
+        msg.severity = message.DEBUG
+        assert msg._headers["fedora_messaging_severity"] == message.DEBUG
+
+    def test_invalid_zero_severity(self):
+        with pytest.raises(exceptions.ValidationError):
+            message.dumps(message.Message(severity=0))
 
     def test_sent_at(self):
         """Assert a timestamp is inserted and contains explicit timezone information."""
