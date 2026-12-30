@@ -51,3 +51,29 @@ class TestLibravatarURL:
     def test_invalid_params(self):
         with pytest.raises(ValueError):
             schema_utils.libravatar_url()
+
+
+class TestLibravatarEmailNormalisation:
+    def test_mixed_case_email_matches_the_lowercase_hash(self):
+        # The Libravatar API defines the hash over the lowercased address, so
+        # George@example.com and george@example.com are the same avatar.
+        expected = (
+            "https://seccdn.libravatar.org/avatar/"
+            "a744863d83aefc35f62f9a247025dedfc8964b3c0b39dd794dd3816851fc4a94"
+            "?s=64&d=retro"
+        )
+        assert schema_utils.libravatar_url(email="TestUser@Example.COM") == expected
+        assert schema_utils.libravatar_url(email="testuser@example.com") == expected
+
+    def test_surrounding_whitespace_is_ignored(self):
+        expected = (
+            "https://seccdn.libravatar.org/avatar/"
+            "a744863d83aefc35f62f9a247025dedfc8964b3c0b39dd794dd3816851fc4a94"
+            "?s=64&d=retro"
+        )
+        assert schema_utils.libravatar_url(email=" testuser@example.com ") == expected
+
+    def test_openid_is_not_lowercased(self):
+        upper = schema_utils.libravatar_url(openid="http://Example.org/user")
+        lower = schema_utils.libravatar_url(openid="http://example.org/user")
+        assert upper != lower
