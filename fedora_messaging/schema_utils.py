@@ -59,9 +59,11 @@ def libravatar_url(
     params: Mapping[str, object] = collections.OrderedDict([("s", size), ("d", default)])
     query = parse.urlencode(params)
     if email:
-        value = email
+        # The hash is defined over the lowercased address, so the same person
+        # gets the same avatar however their address is written.
+        value = email.strip().lower()
     elif openid:
-        value = openid
+        value = openid.strip()
     else:
         raise ValueError("You must provide either the email or the openid.")
     idhash = sha256(value.encode("utf-8")).hexdigest()
